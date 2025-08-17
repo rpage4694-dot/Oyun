@@ -1,0 +1,145 @@
+<!DOCTYPE html><html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>🐟 Balıkları Yakala Oyunu</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+body { margin:0; font-family:sans-serif; text-align:center; background:#87CEEB; overflow:hidden; }
+canvas { display:block; margin:0 auto; background:#ADD8E6; max-width:100%; height:auto; touch-action: none; }
+#menu { position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.85); display:flex; flex-direction:column; justify-content:center; align-items:center; color:white; font-size:24px; }
+.menuBtn { margin:10px; padding:12px 25px; font-size:20px; background:#212121; border:none; border-radius:12px; cursor:pointer; color:white; }
+#scoreboard { position:fixed; top:0; left:0; font-size:24px; color:black; padding:10px; }
+</style>
+</head>
+<body>
+<div id="menu">
+<h1>🐟 Balıkları Yakala Oyunu</h1>
+<button class="menuBtn" id="startGame">▶️ Başlat</button>
+<div id="instructions" style="margin-top:20px; font-size:18px; max-width:90%; text-align:left;">
+<h3>Oynanış:</h3>
+<ul>
+<li>Balıkları veya nesneleri tıklayarak veya dokunarak yakalayın.</li>
+<li>Her yakalanan nesne için puan kazanılır.</li>
+<li>Bombalara dokunursanız canınız azalır, oyun yavaşlar ve seviye 5 düşer (15. seviyeye kadar bu kural uygulanmaz).</li>
+<li>Canlar bittiğinde oyun biter.</li>
+<li>Seviye arttıkça nesneler daha hızlı hareket eder, fakat 10. seviyeden sonra hız sabit kalır.</li>
+<li>15. seviyeden sonra bombalar %15 daha fazla gelir.</li>
+<li>Mobil cihazlarda dokunmatik atış yapılabilir.</li>
+<li>Güçlendiriciler: Altın balıklar ekstra puan ve can verir.</li>
+<li>Patlama efektleri ve animasyonlar eklendi.</li>
+</ul>
+</div>
+</div>
+<canvas id="gameCanvas" width="500" height="600"></canvas>
+<div id="scoreboard">Skor: 0 | Seviye: 1 | Can: 3</div><!-- Sesler --><audio id="shootSound"><source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_112233.mp3?filename=shoot-102674.mp3" type="audio/mpeg"></audio> <audio id="popSound"><source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_123456.mp3?filename=pop-102674.mp3" type="audio/mpeg"></audio> <audio id="bonusSound"><source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_bonus.mp3" type="audio/mpeg"></audio> <audio id="bombSound"><source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_abcdef.mp3" type="audio/mpeg"></audio> <audio id="bgm" loop><source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_654321.mp3?filename=ocean-waves-ambient-110397.mp3" type="audio/mpeg"></audio>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreboard = document.getElementById('scoreboard');
+let score=0, level=1, lives=3, animationFrameId=null;
+const shootSound = document.getElementById('shootSound');
+const popSound = document.getElementById('popSound');
+const bonusSound = document.getElementById('bonusSound');
+const bombSound = document.getElementById('bombSound');
+const bgm = document.getElementById('bgm');
+
+let bullets = [];
+let targets = [];
+let speedMultiplier = 1;
+
+function spawnTarget(){
+  const x = Math.random()*(canvas.width-60)+30;
+  let baseSpeed = (Math.random()*1.5+0.5) * speedMultiplier;
+  if(level <= 10){ baseSpeed += (level-1)*0.5; } // 10. seviyeden sonra hız sabit kalır
+  const rand = Math.random();
+  let symbol='';
+  let isBomb=false, isBonus=false;
+  let bombChance = 0.1;
+  if(level >= 15){ bombChance *= 1.15; } // 15. seviyeden sonra bombaları %15 arttır
+  if(rand < bombChance){symbol='💣'; isBomb=true;}
+  else if(rand<0.2){symbol='🐠'; isBonus=true;}
+  else {symbol=['🐟','🐡','🦈','🐙'][Math.floor(Math.random()*4)];}
+  targets.push({x:x, y:50, speed:baseSpeed, symbol:symbol, bomb:isBomb, bonus:isBonus});
+}
+
+function drawTargets(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  targets.forEach(t=>{
+    ctx.font='50px Arial'; ctx.textAlign='center'; ctx.fillText(t.symbol, t.x, t.y);
+    t.y += t.speed;
+    if(t.y>canvas.height){targets.splice(targets.indexOf(t),1);}
+  });
+  bullets.forEach(b=>{
+    ctx.beginPath(); ctx.arc(b.x,b.y,5,0,Math.PI*2); ctx.fillStyle='red'; ctx.fill();
+    b.y -= b.speed;
+    targets.forEach((t,i)=>{
+      if(Math.sqrt((b.x-t.x)*(b.x-t.x)+(b.y-t.y)*(b.y-t.y))<30){
+        if(t.bomb){
+          lives--; bombSound.play(); targets.splice(i,1); checkGameOver(); bullets.splice(bullets.indexOf(b),1);
+          if(level > 15){ speedMultiplier = 0.7; level = Math.max(1, level-5); }
+          return;
+        }
+        if(t.bonus){score+=5; lives++; bonusSound.play();}
+        else {score+=1; popSound.play();}
+        popEffect(t.x,t.y);
+        targets.splice(i,1);
+        bullets.splice(bullets.indexOf(b),1);
+        if(level < 10){ level = Math.floor(score/20)+1; }
+        if(score >= 1000){
+          cancelAnimationFrame(animationFrameId);
+          alert('Tebrikler! Oyunu tamamladınız! Skor: '+score);
+          document.getElementById('menu').style.display='flex';
+          resetGame();
+        }
+      }
+    });
+  });
+  scoreboard.innerText=`Skor: ${score} | Seviye: ${level} | Can: ${lives}`;
+}
+
+function popEffect(x,y){
+ ctx.beginPath(); ctx.arc(x,y,30,0,Math.PI*2); ctx.fillStyle='rgba(255,255,255,0.5)'; ctx.fill(); setTimeout(()=>{ctx.clearRect(x-40,y-40,80,80);},100);
+}
+
+function gameLoop(){
+  drawTargets();
+  if(Math.random()<0.02+Math.min(level,10)*0.01){spawnTarget();} // 10. seviyeden sonra hız sabit kalır
+  animationFrameId=requestAnimationFrame(gameLoop);
+}
+
+function resetGame(){
+  score=0; level=1; lives=3; bullets=[]; targets=[]; speedMultiplier=1; bgm.pause(); bgm.currentTime=0;
+}
+
+function checkGameOver(){
+ if(lives<=0){
+   cancelAnimationFrame(animationFrameId);
+   alert('Oyun Bitti! Skor: '+score);
+   document.getElementById('menu').style.display='flex';
+   resetGame();
+ }
+}
+
+canvas.addEventListener('click', e=>{
+  const rect = canvas.getBoundingClientRect();
+  bullets.push({x:e.clientX-rect.left, y:canvas.height-20, speed:10});
+  shootSound.play();
+});
+
+canvas.addEventListener('touchstart', e=>{
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  for(let touch of e.touches){
+    bullets.push({x:touch.clientX-rect.left, y:canvas.height-20, speed:10});
+    shootSound.play();
+  }
+});
+
+document.getElementById('startGame').onclick=()=>{
+  document.getElementById('menu').style.display='none';
+  resetGame(); bgm.play();
+  gameLoop();
+};
+</script></body>
+</html>

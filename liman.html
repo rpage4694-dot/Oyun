@@ -1,0 +1,160 @@
+<!DOCTYPE html><html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>🚢 Ultimate Gemi Liman Oyunu</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+body { margin:0; font-family:sans-serif; background:#cceeff; overflow:hidden; text-align:center; }
+canvas { display:block; margin:0 auto; background:#87CEEB; max-width:100%; height:auto; }
+#menu, #levelSelect { position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.85); display:flex; flex-direction:column; justify-content:center; align-items:center; color:white; font-size:24px; }
+.menuBtn { margin:10px; padding:12px 25px; font-size:20px; background:green; border:none; border-radius:12px; cursor:pointer; color:white; }
+#controls { position: fixed; bottom:10px; left:50%; transform: translateX(-50%); display:flex; flex-direction:column; gap:10px; }
+.row { display:flex; justify-content:center; gap:10px; }
+#controls button { font-size:28px; padding:18px 22px; border:none; border-radius:15px; background:#212121; color:white; min-width:70px; min-height:70px; touch-action: manipulation; }
+#scoreboard { position:fixed; top:0; left:0; font-size:20px; color:black; padding:5px; }
+.options { display:flex; flex-direction:column; align-items:flex-start; margin-top:20px; }
+.options label { margin:5px; font-size:18px; }
+#instructions { margin-top:20px; font-size:18px; text-align:left; max-width:90%; }
+</style>
+</head>
+<body>
+<div id="menu">
+<h1>🚢 Ultimate Gemi Liman Oyunu</h1>
+<button class="menuBtn" id="startGame">▶️ Başlat</button>
+<div class="options">
+<label><input type="checkbox" id="powerUps" checked> Power-up Aktif</label>
+<label><input type="checkbox" id="nightMode"> Gece Modu</label>
+<label><input type="checkbox" id="stormMode"> Fırtına Modu</label>
+<label><input type="checkbox" id="aiOpponent"> Rakip AI</label>
+<label><input type="checkbox" id="miniMissions"> Mini Görevler</label>
+</div>
+<div id="instructions">
+<h3>Oynanış:</h3>
+<ul>
+<li>Gemiyi hareket ettirmek için **ekrandaki yön tuşlarını** veya **klavyenizdeki ok tuşlarını** kullanın.</li>
+<li>🛡️ Kalkanı toplayarak engellerden zarar görmeyin.</li>
+<li>⭐ Bonusları toplayarak skor kazanın.</li>
+<li>Limana ulaşarak bir sonraki seviyeye geçin.</li>
+<li>Fırtına modu, gece modu ve AI rakip seçeneklerini deneyerek farklı oyun deneyimleri yaşayın.</li>
+<li>Oyun bittiğinde otomatik olarak sıfırlanır ve ana menüye geri dönersiniz.</li>
+</ul>
+</div>
+</div>
+<canvas id="gameCanvas" width="500" height="600"></canvas>
+<div id="controls">
+<div class="row">
+<button id="left">⬅️</button>
+<button id="up">⬆️</button>
+<button id="right">➡️</button>
+</div>
+<div class="row">
+<button id="down">⬇️</button>
+</div>
+</div>
+<div id="scoreboard">Skor: 0 | Can: 3</div><!-- Sesler --><audio id="bgm" loop>
+  <source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_9f324d41a5.mp3?filename=ocean-waves-ambient-110397.mp3" type="audio/mpeg">
+</audio>
+<audio id="hitSound">
+  <source src="https://cdn.pixabay.com/download/audio/2022/03/10/audio_b9aa15a548.mp3?filename=error-126627.mp3" type="audio/mpeg">
+</audio>
+<audio id="levelUpSound">
+  <source src="https://cdn.pixabay.com/download/audio/2021/09/01/audio_bdb5f326d7.mp3?filename=success-1-6297.mp3" type="audio/mpeg">
+</audio><script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let level = 1, lives = 3, score = 0;
+let player = {x:220, y:550, size:30, speed:5, shield:false};
+let keys = {};
+let waveOffset = 0, animationFrameId = null;
+let ai = {x:220, y:550, speed:2};
+let options = {powerUps:true, nightMode:false, stormMode:false, aiOpponent:false, miniMissions:false};
+
+const hitSound = document.getElementById('hitSound');
+const levelUpSound = document.getElementById('levelUpSound');
+const bgm = document.getElementById('bgm');
+const scoreboard = document.getElementById('scoreboard');
+
+const staticObstacles = [
+  [{x:100,y:300},{x:300,y:200}],
+  [{x:150,y:400},{x:250,y:250},{x:80,y:150}],
+  [{x:100,y:350},{x:200,y:200},{x:300,y:100},{x:50,y:250}]
+];
+let movingObstacles = [
+  [{x:50,y:100,dir:1},{x:300,y:150,dir:-1}],
+  [{x:100,y:300,dir:1},{x:250,y:350,dir:-1},{x:400,y:200,dir:1}],
+  [{x:80,y:150,dir:1},{x:200,y:250,dir:-1},{x:350,y:300,dir:1},{x:150,y:100,dir:-1}]
+];
+let bonuses = [{x:200,y:350,type:'star'}];
+
+function drawWaves(){
+ ctx.fillStyle = options.nightMode ? '#001F3F' : '#1E90FF';
+ ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.fillStyle='#00BFFF'; ctx.beginPath();
+ let waveHeight = options.stormMode ? 20 : 10, waveLength = 50;
+ ctx.moveTo(0,canvas.height/2);
+ for(let x=0;x<=canvas.width;x++){
+   let y = Math.sin((x+waveOffset)/waveLength)*waveHeight + canvas.height/2;
+   ctx.lineTo(x,y);
+ }
+ ctx.lineTo(canvas.width,canvas.height); ctx.lineTo(0,canvas.height); ctx.closePath(); ctx.fill();
+ waveOffset += options.stormMode ? 4 : 2;
+}
+
+function drawPlayer(){ctx.font="32px Arial"; ctx.fillText(player.shield?'🛡️':'🚢',player.x,player.y);}
+function drawAI(){if(options.aiOpponent){ctx.font="32px Arial"; ctx.fillText('🐟', ai.x, ai.y);}}
+function drawStaticObstacles(){ctx.font="34px Arial"; staticObstacles[level-1].forEach(o=>ctx.fillText("🏝️",o.x,o.y));}
+function drawMovingObstacles(){ctx.font="32px Arial"; movingObstacles[level-1].forEach(o=>{ctx.fillText("⛵",o.x,o.y); o.x+=o.dir*(options.stormMode?4:2); if(o.x<0||o.x>canvas.width-30) o.dir*=-1;});}
+function drawGoal(){ctx.fillStyle="black"; ctx.font="30px Arial"; ctx.fillText("🅻🅸🅼🅰🅽",200,50);}
+function drawBonuses(){ctx.font="28px Arial"; bonuses.forEach(b=>ctx.fillText(b.type=='star'?'⭐':'💰',b.x,b.y));}
+function drawHUD(){scoreboard.innerText=`Skor: ${score} | Can: ${lives}`;}
+
+function checkCollision(){
+ let hit=false;
+ staticObstacles[level-1].forEach(o=>{if(Math.abs(player.x-o.x)<30 && Math.abs(player.y-o.y)<30) hit=true;});
+ movingObstacles[level-1].forEach(o=>{if(Math.abs(player.x-o.x)<30 && Math.abs(player.y-o.y)<30) hit=true;});
+ if(hit && !player.shield){hitSound.currentTime=0; hitSound.play(); lives--; resetPlayer(); if(lives<=0){alert('Oyun Bitti!'); resetGame();}}
+}
+function checkGoal(){if(player.y<70){levelUpSound.currentTime=0; levelUpSound.play(); score+=50;
+ if(level<3){level++; resetPlayer(); if(options.miniMissions) bonuses.push({x:Math.random()*400+50,y:Math.random()*300+100,type:'star'});} else{alert('Tebrikler! Tüm seviyeleri geçtiniz!'); resetGame();}}}
+function checkBonuses(){bonuses.forEach((b,i)=>{if(Math.abs(player.x-b.x)<30 && Math.abs(player.y-b.y)<30){score+=10; bonuses.splice(i,1);}});}
+
+function update(){
+ if(keys['ArrowLeft']) player.x-=player.speed;
+ if(keys['ArrowRight']) player.x+=player.speed;
+ if(keys['ArrowUp']) player.y-=player.speed;
+ if(keys['ArrowDown']) player.y+=player.speed;
+ player.x=Math.max(0,Math.min(canvas.width-30,player.x));
+ player.y=Math.max(0,Math.min(canvas.height-30,player.y));
+ if(options.aiOpponent){ if(ai.x<player.x) ai.x+=ai.speed; else ai.x-=ai.speed; if(ai.y>50) ai.y-=ai.speed; }
+}
+
+function gameLoop(){ctx.clearRect(0,0,canvas.width,canvas.height);
+ drawWaves(); update(); drawPlayer(); drawAI(); drawStaticObstacles(); drawMovingObstacles(); drawGoal(); drawBonuses(); drawHUD();
+ checkCollision(); checkGoal(); checkBonuses();
+ animationFrameId=requestAnimationFrame(gameLoop);
+}
+
+function resetPlayer(){player.x=220; player.y=550; player.shield=false; ai.x=220; ai.y=550;}
+function resetGame(){level=1; lives=3; score=0; resetPlayer(); bonuses=[{x:200,y:350,type:'star'}]; if(animationFrameId) cancelAnimationFrame(animationFrameId); animationFrameId=null; bgm.pause(); bgm.currentTime=0; document.getElementById('menu').style.display='flex';}
+
+// Tuş ve Buton kontrol
+document.addEventListener('keydown', e=>keys[e.key]=true);
+document.addEventListener('keyup', e=>keys[e.key]=false);
+const btns={left:false,right:false,up:false,down:false};
+function bindButton(id,key){const btn=document.getElementById(id);
+ btn.addEventListener('touchstart',()=>btns[key]=true); btn.addEventListener('mousedown',()=>btns[key]=true);
+ btn.addEventListener('touchend',()=>btns[key]=false); btn.addEventListener('mouseup',()=>btns[key]=false);
+}
+bindButton('left','ArrowLeft'); bindButton('right','ArrowRight');
+bindButton('up','ArrowUp'); bindButton('down','ArrowDown');
+setInterval(()=>{keys={...keys,...btns};},50);
+
+function readOptions(){options.powerUps=document.getElementById('powerUps').checked;
+ options.nightMode=document.getElementById('nightMode').checked;
+ options.stormMode=document.getElementById('stormMode').checked;
+ options.aiOpponent=document.getElementById('aiOpponent').checked;
+ options.miniMissions=document.getElementById('miniMissions').checked;}
+
+document.getElementById('startGame').onclick=()=>{readOptions(); resetGame(); document.getElementById('menu').style.display='none'; bgm.currentTime=0; bgm.play(); gameLoop();};
+</script></body>
+</html>

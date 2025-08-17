@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MRG Gemi Kaçış</title>
+<style>
+body { margin:0; background:#212121; font-family:sans-serif; text-align:center; color:white; display:flex; flex-direction:column; align-items:center; }
+#gameWrapper { position: relative; margin:20px auto; border:4px solid #555; border-radius:12px; background:#0a1530; width:300px; height:450px; display:flex; justify-content:center; align-items:center; }
+canvas { display:block; border-radius:8px; }
+.controls { 
+  margin-top:10px; 
+  text-align:center; 
+  display:flex; 
+  justify-content: center; 
+  flex-wrap: wrap; 
+  gap:15px; 
+}
+.btn { 
+  padding:12px 18px; 
+  font-size:18px; 
+  background: linear-gradient(145deg, #333333, #121212); 
+  color:white; 
+  border:none; 
+  border-radius:12px; 
+  box-shadow: 4px 4px 8px #0d0d0d, -4px -4px 8px #444444; 
+  cursor:pointer; 
+  user-select:none; 
+  transition: all 0.1s ease; 
+}
+.btn:active { 
+  box-shadow: inset 4px 4px 8px #0d0d0d, inset -4px -4px 8px #444444; 
+}
+</style>
+</head>
+<body>
+
+<h1>🚢 MRG Buzdağından  Kaçış</h1>
+
+<div id="gameWrapper">
+  <canvas id="gameCanvas" width="300" height="450"></canvas>
+</div>
+
+<div class="controls">
+  <button class="btn" id="leftBtn">◀</button>
+  <button class="btn" id="upBtn">▲</button>
+  <button class="btn" id="downBtn">▼</button>
+  <button class="btn" id="rightBtn">▶</button>
+  <button class="btn" id="fireBtn">🔥 Ateş Et</button>
+  <button class="btn" id="startBtn">▶ Başlat / Durdur</button>
+  <button class="btn" id="restartBtn">🔄 Yeniden Başlat</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let ship = { x:130, y:400, w:40, h:40, emoji:"🚢", shield:false, shieldTime:0 };
+let obstacles = [];
+let bullets = [];
+let explosions = [];
+let stars = [];
+let powerUps = [];
+let score = 0;
+let highScore = 0;
+let gameRunning = false;
+let animationId;
+
+const SHIP_SPEED = 2;
+const OBSTACLE_SPEED = 2;
+const BULLET_SPEED = 6;
+const PARTICLE_COUNT = 15;
+const PARTICLE_SPEED = 2;
+
+let keys = { left:false, right:false, up:false, down:false };
+
+for(let i=0;i<30;i++){ stars.push({x:Math.random()*canvas.width, y:Math.random()*canvas.height, size:Math.random()*2+1}); }
+
+document.addEventListener("keydown", e => {
+  if(e.key==="ArrowLeft") keys.left = true;
+  if(e.key==="ArrowRight") keys.right = true;
+  if(e.key==="ArrowUp") keys.up = true;
+  if(e.key==="ArrowDown") keys.down = true;
+  if(e.key===" ") fireBullet();
+});
+document.addEventListener("keyup", e => {
+  if(e.key==="ArrowLeft") keys.left = false;
+  if(e.key==="ArrowRight") keys.right = false;
+  if(e.key==="ArrowUp") keys.up = false;
+  if(e.key==="ArrowDown") keys.down = false;
+});
+
+function addHoldListeners(button, dir){
+  button.addEventListener("mousedown", ()=> keys[dir]=true);
+  button.addEventListener("mouseup", ()=> keys[dir]=false);
+  button.addEventListener("touchstart", e=>{ e.preventDefault(); keys[dir]=true; });
+  button.addEventListener("touchend", e=>{ e.preventDefault(); keys[dir]=false; });
+}
+addHoldListeners(document.getElementById("leftBtn"), "left");
+addHoldListeners(document.getElementById("rightBtn"), "right");
+addHoldListeners(document.getElementById("upBtn"), "up");
+addHoldListeners(document.getElementById("downBtn"), "down");
+
+document.getElementById("fireBtn").addEventListener("click", fireBullet);
+
+function fireBullet(){
+  const bulletWidth = 5;  
+  const bulletHeight = 15;
+  bullets.push({
+    x: ship.x + ship.w/2 - bulletWidth/2 -10, // mermi çıkış noktası 10px sola kaydırıldı
+    y: ship.y - bulletHeight/2,
+    w: bulletWidth,
+    h: bulletHeight
+  });
+}
+
+document.getElementById("startBtn").addEventListener("click", ()=>{
+  if(!gameRunning){
+    gameRunning = true;
+    gameLoop();
+  } else {
+    gameRunning = false;
+    cancelAnimationFrame(animationId);
+  }
+});
+
+document.getElementById("restartBtn").addEventListener("click", ()=>{
+  resetGame();
+  score=0;
+  keys={left:false,right:false,up:false,down:false};
+  gameRunning=true;
+  gameLoop();
+});
+
+function drawStars() {
+  ctx.fillStyle = "#ffffff";
+  stars.forEach(s=>{ ctx.beginPath(); ctx.arc(s.x,s.y,s.size,0,Math.PI*2); ctx.fill(); });
+}
+function drawShip() {
+  ctx.font=ship.w+"px Arial";
+  ctx.fillText(ship.emoji,ship.x,ship.y+ship.h);
+  if(ship.shield){
+    ctx.strokeStyle="cyan";
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.arc(ship.x+ship.w/2 -40, ship.y+ship.h/2, ship.w/1.2,0,Math.PI*2); // kalkan 40px sola kaydırıldı
+    ctx.stroke();
+  }
+}
+function drawObstacles() {
+  obstacles.forEach(o=>{
+    ctx.globalAlpha = 0.7 + Math.sin(Date.now()/200+o.x)*0.3;
+    ctx.font = "30px Arial";
+    ctx.fillText(o.emoji, o.x, o.y + o.h);
+  });
+  ctx.globalAlpha=1;
+}
+function drawPowerUps(){
+  powerUps.forEach(p=>{
+    ctx.font = "25px Arial";
+    ctx.fillText(p.emoji, p.x, p.y+p.h);
+  });
+}
+function drawBullets() {
+  ctx.fillStyle = "#ff4444";
+  bullets.forEach(b=>{
+    ctx.fillRect(b.x -20, b.y, b.w, b.h); // mermi görseli 20px sola kaydırıldı
+  });
+}
+
+function createExplosion(x,y){
+  for(let i=0;i<PARTICLE_COUNT;i++){
+    explosions.push({
+      x: x + 15,
+      y: y + 15,
+      radius:2,
+      dx:(Math.random()-0.5)*PARTICLE_SPEED*2,
+      dy:(Math.random()-0.5)*PARTICLE_SPEED*2,
+      life:15
+    });
+  }
+}
+function drawExplosions(){
+  explosions.forEach((p,i)=>{
+    ctx.fillStyle="orange";
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);
+    ctx.fill();
+    p.x += p.dx;
+    p.y += p.dy;
+    p.life--;
+  });
+  explosions = explosions.filter(p=>p.life>0);
+}
+
+function drawScores(){
+  ctx.font="16px Arial";
+  ctx.fillStyle="white";
+  ctx.textAlign="left";
+  ctx.fillText("En Yüksek: "+highScore,5,20);
+  ctx.textAlign="right";
+  ctx.fillText("Skor: "+score,canvas.width-5,20);
+}
+
+function updateObstacles() {
+  if(Math.random()<0.02){
+    let emoji = Math.random()<0.7 ? "🗻" : "🪨";
+    obstacles.push({x:Math.random()*(canvas.width-30),y:0,w:30,h:30,emoji:emoji, destructible: emoji==="🗻"});
+  }
+  obstacles.forEach(o=>o.y+=OBSTACLE_SPEED);
+  obstacles = obstacles.filter(o=>o.y<canvas.height);
+}
+
+function updatePowerUps(){
+  if(Math.random()<0.005) powerUps.push({x:Math.random()*(canvas.width-30),y:0,w:25,h:25,emoji:"🛡️"});
+  powerUps.forEach(p=>p.y+=OBSTACLE_SPEED);
+  powerUps = powerUps.filter(p=>p.y<canvas.height);
+}
+
+function updateBullets() {
+  bullets.forEach((b,bi)=>{
+    b.y-=BULLET_SPEED;
+    obstacles.forEach((o,oi)=>{
+      if(o.x < b.x + b.w && o.x + o.w > b.x && o.y < b.y + b.h && o.y + o.h > b.y){
+        if(o.destructible){
+          createExplosion(o.x, o.y);
+          obstacles.splice(oi,1);
+          score += 5;
+        }
+      }
+    });
+    if(b.y + b.h < 0) bullets.splice(bi,1);
+  });
+}
+
+function checkCollision() {
+  for(let o of obstacles){
+    if(ship.x<o.x+o.w && ship.x+ship.w>o.x && ship.y<o.y+o.h && ship.y+ship.h>o.y){
+      if(!ship.shield){
+        gameRunning=false;
+        cancelAnimationFrame(animationId);
+        if(score>highScore) highScore=score;
+        if(confirm("Oyun Bitti! Skor: "+score+"\nTekrar başlatmak ister misiniz?")){
+          resetGame();
+          score=0;
+          keys={left:false,right:false,up:false,down:false};
+          gameRunning=true;
+          gameLoop();
+        }
+        return true;
+      }
+    }
+  }
+  powerUps.forEach((p,pi)=>{
+    if(ship.x<p.x+p.w && ship.x+ship.w>p.x && ship.y<p.y+p.h && ship.y+ship.h>p.y){
+      ship.shield=true;
+      ship.shieldTime=Date.now();
+      powerUps.splice(pi,1);
+    }
+  });
+  return false;
+}
+
+function moveShipContinuous(){
+  if(keys.left) ship.x-=SHIP_SPEED;
+  if(keys.right) ship.x+=SHIP_SPEED;
+  if(keys.up) ship.y-=SHIP_SPEED;
+  if(keys.down) ship.y+=SHIP_SPEED;
+
+  if(ship.x<0) ship.x=0;
+  if(ship.x+ship.w>canvas.width) ship.x=canvas.width-ship.w;
+  if(ship.y<0) ship.y=0;
+  if(ship.y+ship.h>canvas.height) ship.y=canvas.height-ship.h;
+}
+
+function resetGame(){
+  obstacles=[];
+  bullets=[];
+  explosions=[];
+  powerUps=[];
+  ship.x=(canvas.width-ship.w)/2;
+  ship.y=canvas.height-ship.h-10;
+  ship.shield=false;
+  ship.shieldTime=0;
+  keys={left:false,right:false,up:false,down:false};
+}
+
+function gameLoop(){
+  if(!gameRunning) return;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawStars();
+  moveShipContinuous();
+  drawShip();
+  drawObstacles();
+  drawPowerUps();
+  drawBullets();
+  updateObstacles();
+  updatePowerUps();
+  updateBullets();
+  drawExplosions();
+  if(ship.shield && Date.now()-ship.shieldTime>10000) ship.shield=false;
+  if(!checkCollision()) score++;
+  drawScores();
+  animationId=requestAnimationFrame(gameLoop);
+}
+</script>
+</body>
+</html>
